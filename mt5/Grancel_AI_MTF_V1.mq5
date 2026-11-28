@@ -267,7 +267,14 @@ int EntryScore(int bias,string &reason)
  bool bear=(r[1].close<r[1].open&&r[1].close<r[2].low);
  bool sellSweep=(r[1].low<priorLow&&r[1].close>priorLow);
  bool buySweep=(r[1].high>priorHigh&&r[1].close<priorHigh);
- if(!((bias==1&&sellSweep&&bull)||(bias==-1&&buySweep&&bear))){reason="Waiting for liquidity sweep + M5 confirmation";return 0;}
+ // Require a recent directional M5 displacement, but place the limit before price retests the POI.
+ bool recentDisplacement=false;
+ for(int k=1;k<=3;k++)
+ {
+  if(bias==1 && r[k].close>r[k].open && MathAbs(r[k].close-r[k].open)>=atr*0.35) recentDisplacement=true;
+  if(bias==-1 && r[k].close<r[k].open && MathAbs(r[k].close-r[k].open)>=atr*0.35) recentDisplacement=true;
+ }
+ if(!recentDisplacement){reason="Waiting for directional M5 displacement";return 0;}
  if(MathAbs(r[1].close-r[1].open)>atr*2.5){reason="Confirmation candle too extended";return 0;}
  string zones=""; int n=BuildPOI(bias,zones);
  if(n<MinZoneConfluences){reason="No POI cluster: need at least "+(string)MinZoneConfluences+" aligned zones";return 0;}
