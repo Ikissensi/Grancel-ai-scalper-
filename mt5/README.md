@@ -1,12 +1,14 @@
-# GRANCEL AI MULTI-TIMEFRAME BOT V1.0
+# GRANCEL AI MULTI-TIMEFRAME BOT V1.1
 
 MetaTrader 5 Expert Advisor (MQL5).
 
 ## Analysis flow
 - H4 + H1: EMA 50/200 directional agreement.
 - M15: EMA 20/50 directional agreement.
-- M5: previous 8-bar liquidity sweep, close back through the range, and displacement confirmation.
-- Entry is considered only after a completed M5 candle.
+- M15 zones: Order Block, unmitigated Fair Value Gap (FVG), and Inverse Fair Value Gap (IFVG).
+- M5: completed-candle liquidity sweep and displacement confirmation.
+- A trade is permitted only when at least 2 of 3 zone types (OB/FVG/IFVG) align with the HTF/MTF direction and price is near those zones.
+- Zone confluence score: 2 zones = 85/100; 3 zones = 100/100. This is a rules score, not a statistical probability or win-rate estimate.
 
 ## Execution defaults
 - Live execution enabled by input.
@@ -23,13 +25,13 @@ MetaTrader 5 Expert Advisor (MQL5).
 1. Download `Grancel_AI_MTF_V1.mq5`.
 2. In MT5 desktop, open File > Open Data Folder.
 3. Open MQL5 > Experts and copy the file there.
-4. Open MetaEditor, compile the file, and attach the EA to the chart/symbol you want.
-5. Turn on Algo Trading and allow live trading in the EA settings.
-6. Run one chart per symbol. The EA uses broker market data delivered to MT5; no external price-feed key is required.
+4. Open MetaEditor and compile the file.
+5. Attach the EA to the chart/symbol you want, enable Algo Trading, and allow live trading in EA settings.
+6. Run one chart per symbol. It uses broker market data delivered to MT5; no external feed key is required.
 
 ## Important
-- This is an initial rules-based EA, not a proven profitable AI model.
+- This is a rules-based EA, not a proven profitable AI model.
 - It has not yet been compiled in MetaEditor, backtested, or verified on a live broker account.
-- Fixed 0.01 lot may be too large for a small balance depending on symbol, contract size, leverage, and stop distance. Confirm the risk in MT5 Strategy Tester/demo before live use.
-- Do not share your MT5 password or investor credentials.
-- The EA does not connect to a website or cloud service. It executes only while MT5 desktop/VPS is running.
+- Fixed 0.01 lot may be too large for a small balance depending on symbol, contract size, leverage, and stop distance. Confirm risk in Strategy Tester/demo before live use.
+- Do not share MT5 passwords or investor credentials.
+- The EA executes only while MT5 desktop/VPS is running.
