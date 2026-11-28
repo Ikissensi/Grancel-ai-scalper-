@@ -18,47 +18,73 @@
 </main><footer>GRANCEL AI · SIGNALS ARE NOT FINANCIAL ADVICE · VERIFY BEFORE TRADING</footer>
 <script>
 const $=id=>document.getElementById(id),START=20,LOT=.01;let balance=START,pl=0,positions=[],history=[],bars=[],ws,connected=false,lastSignal='',autoTimer=null,autoEnabled=true;const APP=1089;
-let requestId=20,connectTimeout=null;
-function sendRequest(payload){if(!ws||ws.readyState!==WebSocket.OPEN)throw new Error('WebSocket haijaunganishwa');const id=++requestId;ws.send(JSON.stringify({...payload,req_id:id}));return id;}
-function connect(){try{
- if(ws&&ws.readyState===WebSocket.OPEN)return;
- $('status').textContent='Connecting to original Deriv public feed…';
- ws=new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
- connectTimeout=setTimeout(()=>{if(!connected){$('status').textContent='Connection timeout. Press refresh and check internet.';}},12000);
- ws.onopen=()=>{connected=true;clearTimeout(connectTimeout);$('status').textContent='Socket opened · requesting live market list…';sendRequest({active_symbols:'brief'});};
- ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(err){return;}
- if(d.error){$('status').textContent='Deriv error: '+d.error.message;$('connection').textContent='Deriv returned an API error: '+d.error.message;return;}
- const type=d.msg_type||d.data?.msg_type;
- const all=d.active_symbols||d.data?.active_symbols;
- if(type==='active_symbols'||Array.isArray(all)){
-  const list=Array.isArray(all)?all:[];
-  const gold=list.find(x=>/XAUUSD|Gold/i.test((x.symbol||'')+' '+(x.display_name||'')));
-  const btc=list.find(x=>/BTCUSD|Bitcoin/i.test((x.symbol||'')+' '+(x.display_name||'')));
-  const chosen=gold||btc||list.find(x=>x.symbol);
-  if(!chosen){$('status').textContent='Socket connected, but Deriv returned no active instruments.';return;}
-  $('market').innerHTML='';
-  [[gold,'Gold / XAUUSD'],[btc,'Bitcoin / BTCUSD']].forEach(([item,label])=>{if(item){const op=document.createElement('option');op.value=item.symbol;op.textContent=label+' · '+item.symbol;$('market').appendChild(op);}});
-  if(!$('market').options.length){const op=document.createElement('option');op.value=chosen.symbol;op.textContent=(chosen.display_name||chosen.symbol)+' · '+chosen.symbol;$('market').appendChild(op);}
-  $('market').value=chosen.symbol;
-  $('status').textContent='DERIV FEED CONNECTED · '+list.length+' active markets';
-  $('connection').textContent='Connected to the same public Deriv WebSocket endpoint as the original GRANCEL AI SCALPER. Not MT5/Exness.';
-  sendRequest({ticks:chosen.symbol,subscribe:1});
-  startAuto();
- }
- if(type==='candles'||Array.isArray(d.candles)||Array.isArray(d.data?.candles)){
-  const cs=d.candles||d.data?.candles||[];
-  bars=cs.map(x=>({o:+x.open,h:+x.high,l:+x.low,c:+x.close,t:+x.epoch})).filter(x=>[x.o,x.h,x.l,x.c,x.t].every(Number.isFinite));
-  if(bars.length)analyze();
- }
- if(type==='tick'||d.tick||d.data?.tick){
-  const t=d.tick||d.data?.tick;if(!t)return;const p=+t.quote;
-  if(Number.isFinite(p)){$('price').textContent=p.toFixed(p<10?5:2);$('feed').textContent='LIVE TICK · '+t.symbol;$('updated').textContent='Updated '+new Date(t.epoch*1000).toLocaleTimeString();manage(p);}
- }
- };
- ws.onerror=()=>{$('status').textContent='WebSocket error: unable to reach Deriv. Check network/VPN restrictions.';$('connection').textContent='The browser could not establish a WebSocket connection to Deriv public endpoint.';};
- ws.onclose=()=>{connected=false;clearTimeout(connectTimeout);$('status').textContent='Feed disconnected · reconnecting in 5 seconds…';setTimeout(connect,5000);};
- }catch(e){$('status').textContent='Connection failed: '+e.message;}}
-function loadCandles(){if(!ws||ws.readyState!==1)return;sendRequest({ticks_history:$('market').value,count:180,end:'latest',granularity:+$('tf').value,style:'candles'});}
+let requestId=10,waiters=new Map(),connectPromise=null,derivSymbols=[],activeTick='';
+function derivRequest(payload,timeout=15000){
+ return new Promise((resolve,reject)=>{
+  if(!ws||ws.readyState!==WebSocket.OPEN){reject(new Error('Deriv WebSocket haijaunganishwa'));return;}
+  const req_id=++requestId,timer=setTimeout(()=>{waiters.delete(req_id);reject(new Error('Deriv request timeout'));},timeout);
+  waiters.set(req_id,{resolve,reject,timer});
+  ws.send(JSON.stringify({...payload,req_id}));
+ });
+}
+function connect(){
+ if(connectPromise)return connectPromise;
+ connectPromise=new Promise((resolve,reject)=>{
+  try{ws=new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');}
+  catch(e){connectPromise=null;reject(e);return;}
+  const timeout=setTimeout(()=>{reject(new Error('Connection timeout baada ya sekunde 18'));},18000);
+  ws.onopen=()=>{
+   $('status').textContent='Socket opened · requesting active markets…';
+   derivRequest({active_symbols:'brief'}).then(data=>{
+    clearTimeout(timeout);
+    const list=data.active_symbols||data.data?.active_symbols||[];
+    derivSymbols=list.filter(x=>x.symbol&&!x.is_trading_suspended);
+    if(!derivSymbols.length)throw new Error('Deriv haijarudisha active markets.');
+    const gold=derivSymbols.find(x=>/XAUUSD|GOLD/i.test((x.symbol||'')+' '+(x.display_name||'')));
+    const btc=derivSymbols.find(x=>/BTCUSD|BTC\\/USD|BITCOIN/i.test((x.symbol||'')+' '+(x.display_name||'')));
+    $('market').innerHTML='';
+    [[gold,'Gold / XAUUSD'],[btc,'Bitcoin / BTCUSD']].forEach(([item,label])=>{if(item){const op=document.createElement('option');op.value=item.symbol;op.textContent=label+' · '+item.symbol;$('market').appendChild(op);}});
+    if(!$('market').options.length){const op=document.createElement('option');op.value=derivSymbols[0].symbol;op.textContent=derivSymbols[0].display_name||derivSymbols[0].symbol;$('market').appendChild(op);}
+    $('status').textContent='DERIV CONNECTED · '+derivSymbols.length+' active markets';
+    $('connection').textContent='Market list received from Deriv public feed. Not MT5/Exness.';
+    resolve(derivSymbols);subscribeTick();startAuto();
+   }).catch(e=>{clearTimeout(timeout);$('status').textContent='Feed error: '+e.message;$('connection').textContent=e.message;reject(e);});
+  };
+  ws.onmessage=ev=>{
+   try{
+    const d=JSON.parse(ev.data);
+    if(d.req_id&&waiters.has(d.req_id)){
+     const w=waiters.get(d.req_id);clearTimeout(w.timer);waiters.delete(d.req_id);
+     if(d.error)w.reject(new Error(d.error.message||'Deriv API error'));else w.resolve(d);
+     return;
+    }
+    if(d.msg_type==='tick'&&d.tick){
+     const p=+d.tick.quote;
+     if(Number.isFinite(p)){$('price').textContent=p.toFixed(p<10?5:2);$('feed').textContent='LIVE TICK · '+d.tick.symbol;$('updated').textContent='Updated '+new Date(+d.tick.epoch*1000).toLocaleTimeString();manage(p);}
+    }
+   }catch(e){}
+  };
+  ws.onerror=()=>{$('status').textContent='WebSocket error · Deriv haijafikiwa. Angalia network.';$('connection').textContent='Browser WebSocket connection error.';};
+  ws.onclose=()=>{clearTimeout(timeout);connected=false;connectPromise=null;derivSymbols=[];activeTick='';$('status').textContent='Feed disconnected · reconnecting in 5 seconds…';setTimeout(connect,5000);};
+ }).catch(e=>{connectPromise=null;throw e;});
+ return connectPromise;
+}
+function subscribeTick(){
+ const symbol=$('market').value;
+ if(!symbol||!ws||ws.readyState!==WebSocket.OPEN||activeTick===symbol)return;
+ if(activeTick)ws.send(JSON.stringify({forget:'ticks',symbol:activeTick,req_id:++requestId}));
+ activeTick=symbol;
+ ws.send(JSON.stringify({ticks:symbol,subscribe:1,req_id:++requestId}));
+}
+async function loadCandles(){
+ try{
+  if(!ws||ws.readyState!==WebSocket.OPEN)await connect();
+  const payload=await derivRequest({ticks_history:$('market').value,count:180,end:'latest',granularity:+$('tf').value,style:'candles'},15000);
+  const cs=payload.candles||payload.data?.candles||[];
+  bars=cs.map(x=>({o:+x.open,h:+(x.high??x.h),l:+(x.low??x.l),c:+x.close,t:+x.epoch})).filter(x=>[x.o,x.h,x.l,x.c,x.t].every(Number.isFinite));
+  if(bars.length)analyze();else $('status').textContent='Deriv connected, lakini candle data haijarudi.';
+ }catch(e){$('status').textContent='Candle request failed: '+e.message;}
+}
 function startAuto(){if(autoTimer)clearInterval(autoTimer);autoEnabled=true;$('autoBtn').textContent='AUTO ANALYSIS: ON';$('status').textContent='Auto analysis ON · scanning every 15 seconds';loadCandles();autoTimer=setInterval(()=>{if(connected)loadCandles();},15000);}
 function stopAuto(){if(autoTimer)clearInterval(autoTimer);autoTimer=null;autoEnabled=false;$('autoBtn').textContent='AUTO ANALYSIS: OFF';$('status').textContent='Auto analysis paused · press ANALYZE NOW for a manual scan';}
 function ema(a,n){let k=2/(n+1),v=a[0];for(let i=1;i<a.length;i++)v=a[i]*k+v*(1-k);return v;}
@@ -68,5 +94,5 @@ function renderHistory(){$('history').innerHTML=history.length?history.slice(0,1
 $('analyze').onclick=loadCandles;$('autoBtn').onclick=()=>autoEnabled?stopAuto():startAuto();$('market').onchange=loadCandles;$('tf').onchange=loadCandles;
 $('paper').onclick=()=>{if(!bars.length){alert('Subiri live candles kwanza.');return;}const side=$('signal').textContent;if(side==='WAIT'){alert('Hakuna BUY/SELL signal iliyothibitishwa.');return;}if(positions.length){alert('Paper trade moja tu kwa wakati.');return;}const entry=+bars.at(-1).c,dist=+$('risk').textContent;positions.push({side,entry,sl:+$('sl').textContent,tp:+$('tp').textContent});$('open').textContent='1';$('reason').textContent+=' · PAPER TRADE OPENED at '+entry.toFixed(2);};
 $('reset').onclick=()=>{if(!confirm('Reset virtual account and clear history?'))return;balance=START;pl=0;positions=[];history=[];$('balance').textContent='$20.00';$('pl').textContent='$0.00';$('open').textContent='0';$('closed').textContent='0';renderHistory();};
-connect();
+connect().then(()=>loadCandles()).catch(e=>{$('status').textContent='Connection failed: '+e.message;});
 </script></body></html>
