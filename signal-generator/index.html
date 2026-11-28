@@ -35,11 +35,12 @@ function connect(){
   const timeout=setTimeout(()=>{reject(new Error('Connection timeout baada ya sekunde 18'));},18000);
   ws.onopen=()=>{
    $('status').textContent='Socket opened · requesting active markets…';
-   derivRequest({active_symbols:'brief',product_type:'basic'}).then(data=>{
+   derivRequest({active_symbols:'brief'}).then(data=>{
     clearTimeout(timeout);
     const rawList=data.active_symbols||data.data?.active_symbols||[];
     const list=rawList.map(x=>({...x,symbol:x.symbol||x.underlying_symbol,display_name:x.display_name||x.underlying_symbol_name||x.symbol||x.underlying_symbol,is_trading_suspended:x.is_trading_suspended===true||Number(x.is_trading_suspended)===1}));
-    derivSymbols=list.filter(x=>x.symbol&&!x.is_trading_suspended);\n    connected=true;
+    derivSymbols=list.filter(x=>x.symbol&&!x.is_trading_suspended);
+    connected=true;
     if(!derivSymbols.length)throw new Error('Deriv response haina active_symbols. msg_type='+(data.msg_type||'unknown')+'; keys='+Object.keys(data).join(', '));
     const gold=derivSymbols.find(x=>/XAUUSD|GOLD/i.test((x.symbol||'')+' '+(x.display_name||'')));
     const btc=derivSymbols.find(x=>/BTCUSD|BTC\\/USD|BITCOIN/i.test((x.symbol||'')+' '+(x.display_name||'')));
