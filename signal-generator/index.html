@@ -9,15 +9,15 @@
 <section class="card"><div class="row">
 <div class="field"><label>MARKET</label><select id="market"><option value="frxXAUUSD">Gold / XAUUSD</option><option value="cryBTCUSD">Bitcoin / BTCUSD</option></select></div>
 <div class="field"><label>TIMEFRAME</label><select id="tf"><option value="60">M1</option><option value="300" selected>M5</option><option value="900">M15</option></select></div>
-<div class="field"><label>MANUAL</label><button class="go" id="analyze">ANALYZE NOW</button></div><div class="field"><label>AUTO ANALYSIS</label><button id="autoBtn">AUTO ANALYSIS: ON</button></div></div>
+<div class="field"><label>MANUAL</label><button class="go" id="analyze">ANALYZE NOW</button></div><div class="field"><label>AUTO ANALYSIS</label><button id="autoBtn">AUTO ANALYSIS: ON</button></div><div class="field"><label>AUTO ENTRY</label><button id="entryBtn">AUTO ENTRY: ON</button></div></div>
 <div class="status" style="margin-top:12px"><span class="dot"></span><span id="status">Connecting to public market feed…</span></div><div class="small" id="updated"></div></section>
 <section class="card"><label>LIVE MARKET PRICE</label><div class="price" id="price">—</div><div class="small" id="feed">Waiting for feed</div><hr><label>GRANCEL SIGNAL</label><div id="signal" class="signal wait">WAIT</div><div class="small" id="reason">No confirmed setup yet.</div><hr><div class="grid"><div class="metric"><span class="small">ENTRY</span><b id="entry">—</b></div><div class="metric"><span class="small">STOP LOSS</span><b id="sl">—</b></div><div class="metric"><span class="small">TAKE PROFIT</span><b id="tp">—</b></div><div class="metric"><span class="small">RISK DISTANCE</span><b id="risk">—</b></div></div></section>
-<section class="card"><label>VIRTUAL ACCOUNT · $20</label><div class="stats"><div class="stat"><span>START BALANCE</span><b>$20.00</b></div><div class="stat"><span>VIRTUAL BALANCE</span><b id="balance">$20.00</b></div><div class="stat"><span>EST. P/L</span><b id="pl">$0.00</b></div><div class="stat"><span>LOT SIZE</span><b>0.01</b></div><div class="stat"><span>OPEN PAPER TRADE</span><b id="open">0</b></div><div class="stat"><span>CLOSED TRADES</span><b id="closed">0</b></div></div><div class="row"><div class="field"><button class="go" id="paper">TAKE PAPER TRADE</button></div><div class="field"><button id="reset">RESET $20 ACCOUNT</button></div></div><p class="notice">Virtual account only. No order is sent to Deriv, Exness or MT5. P/L and margin are not calculated as broker-equivalent because contract specifications, spread and commission depend on the broker.</p></section>
+<section class="card"><label>VIRTUAL ACCOUNT · $20</label><div class="stats"><div class="stat"><span>START BALANCE</span><b>$20.00</b></div><div class="stat"><span>VIRTUAL BALANCE</span><b id="balance">$20.00</b></div><div class="stat"><span>EST. P/L</span><b id="pl">$0.00</b></div><div class="stat"><span>LOT SIZE</span><b>0.01</b></div><div class="stat"><span>OPEN PAPER TRADE</span><b id="open">0</b></div><div class="stat"><span>CLOSED TRADES</span><b id="closed">0</b></div></div><div class="row"><div class="field"><button class="go" id="paper">TAKE PAPER TRADE</button></div><div class="field"><button id="reset">RESET $20 ACCOUNT</button></div></div><p class="notice">Auto Entry huingia PAPER TRADE moja kwa kila signal mpya. Simulation hutumia risk ya 1% ya virtual balance kwa SL na 2R kwa TP; si broker-equivalent. Hakuna order inayotumwa Deriv, Exness au MT5.</p></section>
 <section class="card"><label>TRADE HISTORY</label><div id="history" class="small">No paper trades yet.</div></section>
 <section class="card"><b>CONNECTION STATUS</b><p class="notice" id="connection">Connecting to Deriv public market data. This is not an MT5/Exness connection.</p><p class="notice">To use Exness prices, a separate MT5 Expert Advisor / bridge running on a Windows PC or VPS must send prices securely to this website. GitHub Pages alone cannot connect to the MT5 terminal on your phone or computer.</p></section>
 </main><footer>GRANCEL AI · SIGNALS ARE NOT FINANCIAL ADVICE · VERIFY BEFORE TRADING</footer>
 <script>
-const $=id=>document.getElementById(id),START=20,LOT=.01;let balance=START,pl=0,positions=[],history=[],bars=[],ws,connected=false,lastSignal='',autoTimer=null,autoEnabled=true;const APP=1089;
+const $=id=>document.getElementById(id),START=20,LOT=.01;let balance=START,pl=0,positions=[],history=[],bars=[],ws,connected=false,lastSignal='',autoTimer=null,autoEnabled=true,autoEntryEnabled=true,processedSignals=new Set();const APP=1089;
 let requestId=10,waiters=new Map(),connectPromise=null,derivSymbols=[],activeTick='';
 function derivRequest(payload,timeout=15000){
  return new Promise((resolve,reject)=>{
@@ -91,11 +91,36 @@ async function loadCandles(){
 function startAuto(){if(autoTimer)clearInterval(autoTimer);autoEnabled=true;$('autoBtn').textContent='AUTO ANALYSIS: ON';$('status').textContent='Auto analysis ON · scanning every 15 seconds';loadCandles();autoTimer=setInterval(()=>{if(connected)loadCandles();},15000);}
 function stopAuto(){if(autoTimer)clearInterval(autoTimer);autoTimer=null;autoEnabled=false;$('autoBtn').textContent='AUTO ANALYSIS: OFF';$('status').textContent='Auto analysis paused · press ANALYZE NOW for a manual scan';}
 function ema(a,n){let k=2/(n+1),v=a[0];for(let i=1;i<a.length;i++)v=a[i]*k+v*(1-k);return v;}
-function analyze(){if(bars.length<31){$('signal').textContent='WAIT';$('reason').textContent='Waiting for enough candles from live feed.';return;}const closed=bars.slice(0,-1),c=closed.map(x=>x.c),last=closed.at(-1),prev=closed.at(-2),e9=ema(c.slice(-50),9),e21=ema(c.slice(-50),21),range=Math.max(...closed.slice(-15).map(x=>x.h))-Math.min(...closed.slice(-15).map(x=>x.l)),bull=last.c>last.o&&last.c>e9&&e9>e21&&last.c>prev.h,bear=last.c<last.o&&last.c<e9&&e9<e21&&last.c<prev.l;let side=bull?'BUY':bear?'SELL':'WAIT',dist=Math.max(range*.35,last.c*.0005),entry=last.c,sl=side==='BUY'?entry-dist:entry+dist,tp=side==='BUY'?entry+dist*2:entry-dist*2;$('signal').textContent=side;$('signal').className='signal '+(side==='BUY'?'buy':side==='SELL'?'sell':'wait');$('reason').textContent=side==='WAIT'?'Trend + candle breakout haijathibitishwa.':(side==='BUY'?'Bullish breakout + EMA 9/21 confirmation.':'Bearish breakout + EMA 9/21 confirmation.')+' · '+$('tf').selectedOptions[0].text;$('entry').textContent=entry.toFixed(2);$('sl').textContent=sl.toFixed(2);$('tp').textContent=tp.toFixed(2);$('risk').textContent=dist.toFixed(2);lastSignal=side==='WAIT'?'':side+'|'+last.t;}
-function manage(price){let changed=false;positions=positions.filter(p=>{const hitSL=p.side==='BUY'?price<=p.sl:price>=p.sl,hitTP=p.side==='BUY'?price>=p.tp:price<=p.tp;if(hitSL||hitTP){const pts=p.side==='BUY'?price-p.entry:p.entry-price;history.unshift({side:p.side,entry:p.entry,exit:price,result:hitSL?'SL':'TP',points:pts});$('closed').textContent=history.length;changed=true;return false;}return true;});$('open').textContent=positions.length;renderHistory();}
-function renderHistory(){$('history').innerHTML=history.length?history.slice(0,15).map(x=>'<div class="history"><b class="'+(x.side==='BUY'?'buy':'sell')+'">'+x.side+'</b> · '+x.result+' · '+x.entry.toFixed(2)+' → '+x.exit.toFixed(2)+' · points '+x.points.toFixed(2)+'</div>').join(''):'No paper trades yet.';}
-$('analyze').onclick=loadCandles;$('autoBtn').onclick=()=>autoEnabled?stopAuto():startAuto();$('market').onchange=()=>{activeTick='';subscribeTick();loadCandles();};$('tf').onchange=loadCandles;
-$('paper').onclick=()=>{if(bars.length<31){alert('Subiri live candles kwanza.');return;}const side=$('signal').textContent;if(side==='WAIT'){alert('Hakuna BUY/SELL signal iliyothibitishwa.');return;}if(positions.length){alert('Paper trade moja tu kwa wakati.');return;}const entry=+bars.at(-1).c,dist=+$('risk').textContent;positions.push({side,entry,sl:+$('sl').textContent,tp:+$('tp').textContent});$('open').textContent='1';$('reason').textContent+=' · PAPER TRADE OPENED at '+entry.toFixed(2);};
-$('reset').onclick=()=>{if(!confirm('Reset virtual account and clear history?'))return;balance=START;pl=0;positions=[];history=[];$('balance').textContent='$20.00';$('pl').textContent='$0.00';$('open').textContent='0';$('closed').textContent='0';renderHistory();};
+function analyze(){if(bars.length<31){$('signal').textContent='WAIT';$('reason').textContent='Waiting for enough candles from live feed.';return;}const closed=bars.slice(0,-1),c=closed.map(x=>x.c),last=closed.at(-1),prev=closed.at(-2),e9=ema(c.slice(-50),9),e21=ema(c.slice(-50),21),range=Math.max(...closed.slice(-15).map(x=>x.h))-Math.min(...closed.slice(-15).map(x=>x.l)),bull=last.c>last.o&&last.c>e9&&e9>e21&&last.c>prev.h,bear=last.c<last.o&&last.c<e9&&e9<e21&&last.c<prev.l;let side=bull?'BUY':bear?'SELL':'WAIT',dist=Math.max(range*.35,last.c*.0005),entry=last.c,sl=side==='BUY'?entry-dist:entry+dist,tp=side==='BUY'?entry+dist*2:entry-dist*2;$('signal').textContent=side;$('signal').className='signal '+(side==='BUY'?'buy':side==='SELL'?'sell':'wait');$('reason').textContent=side==='WAIT'?'Trend + candle breakout haijathibitishwa.':(side==='BUY'?'Bullish breakout + EMA 9/21 confirmation.':'Bearish breakout + EMA 9/21 confirmation.')+' · '+$('tf').selectedOptions[0].text;$('entry').textContent=entry.toFixed(2);$('sl').textContent=sl.toFixed(2);$('tp').textContent=tp.toFixed(2);$('risk').textContent=dist.toFixed(2);lastSignal=side==='WAIT'?'':side+'|'+last.t;if(side!=='WAIT'&&autoEntryEnabled)openPaperTrade(side,entry,sl,tp,last.t,true);}
+function updateAccount(){ $('balance').textContent='$'+balance.toFixed(2);$('pl').textContent=(pl>=0?'+$':'-$')+Math.abs(pl).toFixed(2);$('open').textContent=positions.length;$('closed').textContent=history.length; }
+function openPaperTrade(side,entry,sl,tp,candleTime,automatic=false){
+ const key=side+'|'+candleTime;
+ if(processedSignals.has(key)||positions.length||balance<=0)return false;
+ processedSignals.add(key);
+ const riskUsd=balance*.01;
+ positions.push({side,entry,sl,tp,riskUsd,symbol:$('market').value,openedAt:Date.now()});
+ updateAccount();
+ $('reason').textContent=(automatic?'AUTO PAPER ENTRY':'MANUAL PAPER ENTRY')+' · '+side+' at '+entry.toFixed(2)+' · virtual risk $'+riskUsd.toFixed(2);
+ return true;
+}
+function manage(price){
+ positions=positions.filter(p=>{
+  const hitSL=p.side==='BUY'?price<=p.sl:price>=p.sl,hitTP=p.side==='BUY'?price>=p.tp:price<=p.tp;
+  if(hitSL||hitTP){
+   const won=hitTP&&!hitSL,profit=won?p.riskUsd*2:-p.riskUsd;
+   pl+=profit;balance+=profit;
+   history.unshift({side:p.side,entry:p.entry,exit:price,result:won?'TP':'SL',profit,symbol:p.symbol});
+   return false;
+  }
+  return true;
+ });
+ updateAccount();renderHistory();
+}
+function renderHistory(){
+ $('history').innerHTML=history.length?history.slice(0,20).map(x=>'<div class="history"><b class="'+(x.side==='BUY'?'buy':'sell')+'">'+x.side+'</b> · '+x.result+' · '+x.entry.toFixed(2)+' → '+x.exit.toFixed(2)+' · '+(x.profit>=0?'+$':'-$')+Math.abs(x.profit).toFixed(2)+' · '+x.symbol+'</div>').join(''):'No paper trades yet.';
+}
+$('analyze').onclick=loadCandles;$('autoBtn').onclick=()=>autoEnabled?stopAuto():startAuto();$('entryBtn').onclick=()=>{autoEntryEnabled=!autoEntryEnabled;$('entryBtn').textContent='AUTO ENTRY: '+(autoEntryEnabled?'ON':'OFF');};$('market').onchange=()=>{activeTick='';subscribeTick();loadCandles();};$('tf').onchange=loadCandles;
+$('paper').onclick=()=>{if(bars.length<31){alert('Subiri live candles kwanza.');return;}const side=$('signal').textContent;if(side==='WAIT'){alert('Hakuna BUY/SELL signal iliyothibitishwa.');return;}const key=lastSignal.split('|')[1]||'manual-'+Date.now();if(!openPaperTrade(side,+$('entry').textContent,+$('sl').textContent,+$('tp').textContent,key,false))alert('Tayari kuna trade wazi au signal hii imeshatumika.');};
+$('reset').onclick=()=>{if(!confirm('Reset virtual account and clear history?'))return;balance=START;pl=0;positions=[];history=[];processedSignals.clear();updateAccount();renderHistory();};
 connect().then(()=>loadCandles()).catch(e=>{$('status').textContent='Connection failed: '+e.message;});
 </script></body></html>
