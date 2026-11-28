@@ -30,20 +30,21 @@ function derivRequest(payload,timeout=15000){
 function connect(){
  if(connectPromise)return connectPromise;
  connectPromise=new Promise((resolve,reject)=>{
-  try{ws=new WebSocket('wss://ws.derivws.com/websockets/v3?app_id=1089');}
+  try{ws=new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');}
   catch(e){connectPromise=null;reject(e);return;}
   const timeout=setTimeout(()=>{reject(new Error('Connection timeout baada ya sekunde 18'));},18000);
   ws.onopen=()=>{
    $('status').textContent='Socket opened · requesting active markets…';
    derivRequest({active_symbols:'brief'}).then(data=>{
     clearTimeout(timeout);
+    if(data.error)throw new Error(data.error.message||'Deriv API error');
     const rawList=data.active_symbols||data.data?.active_symbols||[];
     const list=rawList.map(x=>({...x,symbol:x.symbol||x.underlying_symbol,display_name:x.display_name||x.underlying_symbol_name||x.symbol||x.underlying_symbol,is_trading_suspended:x.is_trading_suspended===true||Number(x.is_trading_suspended)===1}));
     derivSymbols=list.filter(x=>x.symbol&&!x.is_trading_suspended);
     connected=true;
-    if(!derivSymbols.length)throw new Error('Deriv response haina active_symbols. msg_type='+(data.msg_type||'unknown')+'; keys='+Object.keys(data).join(', '));
+    if(!derivSymbols.length)throw new Error('Deriv haijarudisha active instruments. Response keys: '+Object.keys(data).join(', '));
     const gold=derivSymbols.find(x=>/XAUUSD|GOLD/i.test((x.symbol||'')+' '+(x.display_name||'')));
-    const btc=derivSymbols.find(x=>/BTCUSD|BTC\\/USD|BITCOIN/i.test((x.symbol||'')+' '+(x.display_name||'')));
+    const btc=derivSymbols.find(x=>/BTCUSD|BTC\/USD|BITCOIN/i.test((x.symbol||'')+' '+(x.display_name||'')));
     $('market').innerHTML='';
     [[gold,'Gold / XAUUSD'],[btc,'Bitcoin / BTCUSD']].forEach(([item,label])=>{if(item){const op=document.createElement('option');op.value=item.symbol;op.textContent=label+' · '+item.symbol;$('market').appendChild(op);}});
     if(!$('market').options.length){const op=document.createElement('option');op.value=derivSymbols[0].symbol;op.textContent=derivSymbols[0].display_name||derivSymbols[0].symbol;$('market').appendChild(op);}
@@ -67,7 +68,7 @@ function connect(){
    }catch(e){}
   };
   ws.onerror=()=>{$('status').textContent='WebSocket error · Deriv haijafikiwa. Angalia network.';$('connection').textContent='WebSocket error: browser imeshindwa kufikia '+ws.url;};
-  ws.onclose=()=>{clearTimeout(timeout);connected=false;connectPromise=null;derivSymbols=[];activeTick='';$('status').textContent='Feed disconnected · reconnecting in 5 seconds…';setTimeout(connect,5000);};
+  ws.onclose=()=>{clearTimeout(timeout);connected=false;connectPromise=null;derivSymbols=[];activeTick='';$('status').textContent='Feed disconnected · reconnecting in 5 seconds…';$('connection').textContent='Deriv public feed imekata connection; mfumo unajaribu tena.';setTimeout(connect,5000);};
  }).catch(e=>{connectPromise=null;throw e;});
  return connectPromise;
 }
