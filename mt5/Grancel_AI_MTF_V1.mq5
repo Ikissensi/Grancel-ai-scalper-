@@ -4,8 +4,8 @@
 //| Execution: MetaTrader 5 Expert Advisor (MQL5)                    |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.00"
-#property description "Multi-timeframe EMA bias, liquidity sweep and candle confirmation EA."
+#property version   "1.10"
+#property description "MTF EA with Order Block, FVG, IFVG and liquidity sweep confluence."
 
 #include <Trade/Trade.mqh>
 CTrade trade;
@@ -17,7 +17,10 @@ input int    MaxSpreadPoints         = 120;
 input double RiskReward               = 2.0;
 input double ATR_SL_Multiplier        = 1.5;
 input double MaxDailyLossPercent      = 2.0;
-input int    MinSignalScore           = 75;
+input int    MinSignalScore           = 80;
+input int    MinZoneConfluences        = 2;
+input int    ZoneLookbackBars          = 30;
+input double ZoneProximityATR          = 0.35;
 input int    MaxTradesPerDay          = 3;
 input int    SlippagePoints           = 20;
 input bool   UseBreakEven             = true;
@@ -95,6 +98,82 @@ int MTFBias()
    if(f<s) return -1;
    return 0;
 }
+// Zone proximity helper
+bool NearZone(double price,double low,double high,double tolerance)
+{
+   if(low>high) { double x=low; low=high; high=x; }
+   return price>=low-tolerance && price<=high+tolerance;
+}
+
+// M15 Order Block: final opposite candle before directional displacement.
+bool HasOrderBlock(int direction,double price,double tolerance)
+{
+   MqlRates m[];
+   if(!GetRates(PERIOD_M15,ZoneLookbackBars+5,m)) return false;
+   double atr=BufferValue(hM5ATR,1);
+   if(atr==EMPTY_VALUE || atr<=0) return false;
+   for(int i=2;i<MathMin(ArraySize(m)-1,ZoneLookbackBars);i++)
+   {
+      bool opposite=(direction==1 ? m[i].close<m[i].open : m[i].close>m[i].open);
+      if(!opposite) continue;
+      double impulse=MathAbs(m[i-1].close-m[i-1].open);
+      bool displacement=(direction==1 ? m[i-1].close>m[i-1].open : m[i-1].close<m[i-1].open);
+      if(impulse<atr*0.35 || !displacement) continue;
+      if(NearZone(price,m[i].low,m[i].high,tolerance)) return true;
+   }
+   return false;
+}
+
+// M15 FVG: unmitigated three-candle imbalance.
+bool HasFVG(int direction,double price,double tolerance)
+{
+   MqlRates m[];
+   if(!GetRates(PERIOD_M15,ZoneLookbackBars+5,m)) return false;
+   int n=ArraySize(m);
+   for(int i=1;i<n-2;i++)
+   {
+      double lo=0,hi=0; bool found=false;
+      if(direction==1 && m[i].low>m[i+2].high) { lo=m[i+2].high; hi=m[i].low; found=true; }
+      if(direction==-1 && m[i].high<m[i+2].low) { lo=m[i].high; hi=m[i+2].low; found=true; }
+      if(!found || !NearZone(price,lo,hi,tolerance)) continue;
+      bool invalid=false;
+      for(int j=1;j<i;j++)
+      {
+         if(direction==1 && m[j].close<lo) { invalid=true; break; }
+         if(direction==-1 && m[j].close>hi) { invalid=true; break; }
+      }
+      if(!invalid) return true;
+   }
+   return false;
+}
+
+// IFVG: old FVG is broken by a close through it, then retested as resistance/support.
+bool HasIFVG(int direction,double price,double tolerance)
+{
+   MqlRates m[];
+   if(!GetRates(PERIOD_M15,ZoneLookbackBars+5,m)) return false;
+   int n=ArraySize(m);
+   for(int i=3;i<n-2;i++)
+   {
+      double lo=0,hi=0; bool bullGap=false,bearGap=false;
+      if(m[i].low>m[i+2].high) { lo=m[i+2].high; hi=m[i].low; bullGap=true; }
+      if(m[i].high<m[i+2].low) { lo=m[i].high; hi=m[i+2].low; bearGap=true; }
+      if(direction==-1 && bullGap)
+      {
+         bool broken=false;
+         for(int j=1;j<i;j++) if(m[j].close<lo) { broken=true; break; }
+         if(broken && NearZone(price,lo,hi,tolerance)) return true;
+      }
+      if(direction==1 && bearGap)
+      {
+         bool broken=false;
+         for(int j=1;j<i;j++) if(m[j].close>hi) { broken=true; break; }
+         if(broken && NearZone(price,lo,hi,tolerance)) return true;
+      }
+   }
+   return false;
+}
+
 int EntryScore(int bias,string &reason)
 {
    MqlRates r[];
@@ -114,14 +193,39 @@ int EntryScore(int bias,string &reason)
    bool sellSideSweep=(r[1].low<priorLow && r[1].close>priorLow);
    bool buySideSweep=(r[1].high>priorHigh && r[1].close<priorHigh);
 
-   int score=0;
-   if(bias==1 && sellSideSweep && bullishCandle) { score=85; reason="Bullish HTF/MTF + sell-side sweep + bullish displacement"; }
-   else if(bias==-1 && buySideSweep && bearishCandle) { score=85; reason="Bearish HTF/MTF + buy-side sweep + bearish displacement"; }
-   else { reason="No complete sweep and confirmation"; return 0; }
+   bool sweepConfirm=(bias==1 && sellSideSweep && bullishCandle) ||
+                     (bias==-1 && buySideSweep && bearishCandle);
+   if(!sweepConfirm) { reason="Waiting for liquidity sweep + M5 confirmation"; return 0; }
 
-   // Avoid chasing an unusually extended candle.
+   double price=(bias==1 ? SymbolInfoDouble(_Symbol,SYMBOL_ASK) : SymbolInfoDouble(_Symbol,SYMBOL_BID));
+   int hATR15=iATR(_Symbol,PERIOD_M15,14);
+   double a15[]; ArraySetAsSeries(a15,true);
+   double atr15=0;
+   if(hATR15!=INVALID_HANDLE)
+   {
+      if(CopyBuffer(hATR15,0,1,1,a15)==1) atr15=a15[0];
+      IndicatorRelease(hATR15);
+   }
+   if(atr15<=0) atr15=atr;
+   double tolerance=atr15*ZoneProximityATR;
+   bool ob=HasOrderBlock(bias,price,tolerance);
+   bool fvg=HasFVG(bias,price,tolerance);
+   bool ifvg=HasIFVG(bias,price,tolerance);
+   int confluences=(ob?1:0)+(fvg?1:0)+(ifvg?1:0);
+
    if(MathAbs(r[1].close-r[1].open)>atr*2.5) { reason="Confirmation candle too extended"; return 0; }
-   return score;
+   if(confluences<MinZoneConfluences)
+   {
+      reason="Not enough confluence: OB="+(ob?"YES":"NO")+
+             " FVG="+(fvg?"YES":"NO")+" IFVG="+(ifvg?"YES":"NO")+
+             " | Need "+(string)MinZoneConfluences+"/3";
+      return 0;
+   }
+   int score=55+confluences*15;
+   reason=(bias==1?"Bullish":"Bearish")+" MTF + liquidity sweep; OB="+(ob?"YES":"NO")+
+          " FVG="+(fvg?"YES":"NO")+" IFVG="+(ifvg?"YES":"NO")+
+          " | Confluence "+(string)confluences+"/3";
+   return MathMin(score,100);
 }
 bool HasOurPosition()
 {
@@ -167,7 +271,7 @@ void TryEntry()
    if(htf==0 || htf!=mtf) return;
    string why="";
    int score=EntryScore(htf,why);
-   Comment("GRANCEL AI MTF V1.0\nHTF bias: ",htf>0?"BULLISH":"BEARISH",
+   Comment("GRANCEL AI MTF V1.1\nHTF bias: ",htf>0?"BULLISH":"BEARISH",
            "\nMTF bias: ",mtf>0?"BULLISH":"BEARISH",
            "\nSignal score: ",score,"/100\n",why,
            "\nTrades today: ",tradesToday,"/",MaxTradesPerDay);
@@ -185,13 +289,13 @@ void TryEntry()
    {
       double sl=NormalizeDouble(ask-slDist,_Digits);
       double tp=NormalizeDouble(ask+slDist*RiskReward,_Digits);
-      ok=trade.Buy(FixedLot,_Symbol,0,sl,tp,"GRANCEL MTF BUY");
+      ok=trade.Buy(FixedLot,_Symbol,0,sl,tp,"GRANCEL MTF V1.1 BUY");
    }
    else
    {
       double sl=NormalizeDouble(bid+slDist,_Digits);
       double tp=NormalizeDouble(bid-slDist*RiskReward,_Digits);
-      ok=trade.Sell(FixedLot,_Symbol,0,sl,tp,"GRANCEL MTF SELL");
+      ok=trade.Sell(FixedLot,_Symbol,0,sl,tp,"GRANCEL MTF V1.1 SELL");
    }
    if(ok) tradesToday++;
    else Print("GRANCEL order failed: ",trade.ResultRetcode()," ",trade.ResultRetcodeDescription());
