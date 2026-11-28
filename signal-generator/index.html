@@ -35,12 +35,12 @@ function connect(){
   const timeout=setTimeout(()=>{reject(new Error('Connection timeout baada ya sekunde 18'));},18000);
   ws.onopen=()=>{
    $('status').textContent='Socket opened · requesting active markets…';
-   derivRequest({active_symbols:'brief'}).then(data=>{
+   derivRequest({active_symbols:'brief',product_type:'basic'}).then(data=>{
     clearTimeout(timeout);
     const rawList=data.active_symbols||data.data?.active_symbols||[];
     const list=rawList.map(x=>({...x,symbol:x.symbol||x.underlying_symbol,display_name:x.display_name||x.underlying_symbol_name||x.symbol||x.underlying_symbol,is_trading_suspended:x.is_trading_suspended===true||Number(x.is_trading_suspended)===1}));
-    derivSymbols=list.filter(x=>x.symbol&&!x.is_trading_suspended);
-    if(!derivSymbols.length)throw new Error('Deriv haijarudisha active markets.');
+    derivSymbols=list.filter(x=>x.symbol&&!x.is_trading_suspended);\n    connected=true;
+    if(!derivSymbols.length)throw new Error('Deriv response haina active_symbols. msg_type='+(data.msg_type||'unknown')+'; keys='+Object.keys(data).join(', '));
     const gold=derivSymbols.find(x=>/XAUUSD|GOLD/i.test((x.symbol||'')+' '+(x.display_name||'')));
     const btc=derivSymbols.find(x=>/BTCUSD|BTC\\/USD|BITCOIN/i.test((x.symbol||'')+' '+(x.display_name||'')));
     $('market').innerHTML='';
@@ -56,7 +56,7 @@ function connect(){
     const d=JSON.parse(ev.data);
     if(d.req_id&&waiters.has(d.req_id)){
      const w=waiters.get(d.req_id);clearTimeout(w.timer);waiters.delete(d.req_id);
-     if(d.error)w.reject(new Error(d.error.message||'Deriv API error'));else w.resolve(d);
+     if(d.error)w.reject(new Error((d.error.code||'Deriv API error')+': '+(d.error.message||'Unknown error')));else w.resolve(d);
      return;
     }
     if(d.msg_type==='tick'&&d.tick){
@@ -65,7 +65,7 @@ function connect(){
     }
    }catch(e){}
   };
-  ws.onerror=()=>{$('status').textContent='WebSocket error · Deriv haijafikiwa. Angalia network.';$('connection').textContent='Browser WebSocket connection error.';};
+  ws.onerror=()=>{$('status').textContent='WebSocket error · Deriv haijafikiwa. Angalia network.';$('connection').textContent='WebSocket error: browser imeshindwa kufikia '+ws.url;};
   ws.onclose=()=>{clearTimeout(timeout);connected=false;connectPromise=null;derivSymbols=[];activeTick='';$('status').textContent='Feed disconnected · reconnecting in 5 seconds…';setTimeout(connect,5000);};
  }).catch(e=>{connectPromise=null;throw e;});
  return connectPromise;
