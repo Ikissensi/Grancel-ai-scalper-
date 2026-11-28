@@ -30,7 +30,7 @@ function derivRequest(payload,timeout=15000){
 function connect(){
  if(connectPromise)return connectPromise;
  connectPromise=new Promise((resolve,reject)=>{
-  try{ws=new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');}
+  try{ws=new WebSocket('wss://ws.derivws.com/websockets/v3?app_id=1089');}
   catch(e){connectPromise=null;reject(e);return;}
   const timeout=setTimeout(()=>{reject(new Error('Connection timeout baada ya sekunde 18'));},18000);
   ws.onopen=()=>{
